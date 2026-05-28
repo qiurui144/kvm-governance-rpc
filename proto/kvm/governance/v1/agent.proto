@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package kvm.governance.v1;
+
+option go_package = "github.com/qiurui144/kvm-governance-rpc/gen/go/kvm/governance/v1;governancev1";
+
+// AgentState — 7 transitions per KVM Agent governance spec.
+// Locked sequence: NEW -> REGISTERED -> APPROVED -> ACTIVE -> SUSPENDED
+//                              \           \           ↓
+//                               -> REVOKED  -> REVOKED  -> TERMINATED
+//
+// Transition rules:
+//   NEW -> REGISTERED      after manifest signature verified
+//   REGISTERED -> APPROVED governance human gate (T1+) or auto (T0)
+//   APPROVED -> ACTIVE     first capability invocation
+//   ACTIVE -> SUSPENDED    rate-limit / audit anomaly / manual
+//   SUSPENDED -> ACTIVE    operator clears suspension
+//   * -> REVOKED           manifest violation or operator revoke
+//   * -> TERMINATED        irrecoverable (token rotated, hub uninstall)
+enum AgentState {
+  AGENT_STATE_UNSPECIFIED = 0;
+  AGENT_STATE_NEW         = 1;
+  AGENT_STATE_REGISTERED  = 2;
+  AGENT_STATE_APPROVED    = 3;
+  AGENT_STATE_ACTIVE      = 4;
+  AGENT_STATE_SUSPENDED   = 5;
+  AGENT_STATE_REVOKED     = 6;
+  AGENT_STATE_TERMINATED  = 7;
+}
+
+// AgentTier — T0 / T1 / T2 governance level (per KVM spec §Agent 治理).
+// T0 auto-approves, T1 requires human gate, T2 requires multi-party.
+enum AgentTier {
+  AGENT_TIER_UNSPECIFIED = 0;
+  AGENT_TIER_T0          = 1;
+  AGENT_TIER_T1          = 2;
+  AGENT_TIER_T2          = 3;
+}
+
+// Capability — single-cap chokepoint. Manifest declares exactly which
+// caps an agent requests; hub enforces at runtime.
+enum Capability {
+  CAPABILITY_UNSPECIFIED   = 0;
+  CAPABILITY_SCREEN_READ   = 1;  // pull encoded H.264 / JPEG frames
+  CAPABILITY_OCR_READ      = 2;  // OCR snapshot subscription
+  CAPABILITY_HID_WRITE     = 3;  // mouse / keyboard injection
+  CAPABILITY_AUDIT_READ    = 4;  // tail audit log
+  CAPABILITY_METRICS_READ  = 5;  // /api/metrics scrape
+}
+
+// Manifest — agent contract. Signed by maintainer + verified by hub at
+// register-time. Field set is intentionally minimal so signature stays
+// stable across hub versions.
+message Manifest {
+  string     agent_id        = 1;
+  string     name            = 2;
+  string     version         = 3;
+  AgentTier  tier            = 4;
+  repeated Capability caps   = 5;
+  string     signed_by       = 6;     // signer key fingerprint
+  bytes      signature       = 7;     // ed25519 over canonical-JSON
+  int64      issued_at_ms    = 8;
+  int64      expires_at_ms   = 9;     // 0 = no expiry
+  repeated string intents    = 10;    // human-readable use-case tags
+}
+
+// AgentRecord — runtime view in hub registry.
+message AgentRecord {
+  Manifest    manifest         = 1;
+  AgentState  state            = 2;
+  int64       last_transition_ms = 3;
+  string      last_audit_hash  = 4;  // tail of audit chain for this agent
+  uint64      tokens_consumed  = 5;
+  uint64      failures_total   = 6;
+  uint32      retries_total    = 7;
+}
+
+// StateTransition — request to move agent. Hub validates legality
+// against AgentState graph above before applying.
+message StateTransition {
+  string     agent_id  = 1;
+  AgentState to_state  = 2;
+  string     reason    = 3;
+  string     requested_by = 4;  // operator / system
+}
